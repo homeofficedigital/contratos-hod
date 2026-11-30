@@ -114,7 +114,7 @@ input:focus,select:focus{outline:none;border-color:var(--lime)}
     <p class="hint">Cada time tem o seu contrato. Os níveis já estão contemplados dentro dele.</p>
     <div class="teams" id="teams" role="group" aria-label="Time"></div>
 
-    <form id="form" novalidate hidden>
+    <form id="form" novalidate hidden action="javascript:void(0)">
       <fieldset>
         <legend>Dados da empresa</legend>
         <div class="f" data-k="razao"><label for="razao">Razão social</label><input id="razao" autocomplete="organization" required><span class="msg"></span></div>
@@ -135,7 +135,7 @@ input:focus,select:focus{outline:none;border-color:var(--lime)}
         </div>
       </fieldset>
       <div class="actions">
-        <button class="btn" type="submit" id="gerar"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11m0 0-4.5-4.5M12 15l4.5-4.5M5 19h14"/></svg>Gerar contrato em PDF</button>
+        <button class="btn" type="button" id="gerar"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11m0 0-4.5-4.5M12 15l4.5-4.5M5 19h14"/></svg>Gerar contrato em PDF</button>
         <button class="btn ghost" type="button" id="limpar">Limpar</button>
       </div>
       <p class="status" id="status" role="status"></p>
@@ -329,8 +329,17 @@ function docDef(){
 }
 const slug = s => s.normalize("NFD").replace(/[̀-ͯ]/g,"").replace(/[^\w]+/g,"_").replace(/^_|_$/g,"").slice(0,40);
 
-$("form").addEventListener("submit", async e => {
-  e.preventDefault(); const st = $("status"); st.className = "status"; st.textContent = "";
+// O Claude abre a página num quadro que bloqueia o envio de formulários (o evento "submit" nem dispara),
+// por isso a geração do PDF fica ligada ao clique do botão.
+$("form").addEventListener("submit", e => { e.preventDefault(); gerar(); });
+$("form").addEventListener("keydown", e => { if (e.key === "Enter" && e.target.tagName === "INPUT"){ e.preventDefault(); gerar(); } });
+$("gerar").addEventListener("click", () => gerar());
+let gerando = false;
+async function gerar(){
+  if (gerando) return; gerando = true;
+  try { await gerarPDF(); } finally { gerando = false; }
+}
+async function gerarPDF(){ const st = $("status"); st.className = "status"; st.textContent = "";
   if (!validate()){ st.className = "status err"; st.textContent = "Confira os campos destacados."; return; }
   if (!window.pdfMake || !pdfMake.vfs || !pdfMake.vfs["Roboto-Regular.ttf"]){ st.className = "status err"; st.textContent = "Não foi possível carregar o gerador de PDF. Recarregue a página e tente de novo."; return; }
   const d = data(); const filename = `Contrato_${TIMES[time].rotulo}_${slug(d.razao)}.pdf`;
@@ -352,7 +361,8 @@ $("form").addEventListener("submit", async e => {
   } else {
     try { pdf.download(filename, ok); } catch (err){ fail("Erro ao gerar o PDF: " + (err && err.message || err)); }
   }
-});
+}
+
 $("limpar").addEventListener("click", () => {
   FIELDS.forEach(k => $(k).value = ""); document.querySelectorAll(".f.bad").forEach(f => f.classList.remove("bad"));
   $("status").textContent = ""; $("cephint").textContent = ""; cepAtual = ""; ADDR.forEach(k => $(k).dataset.auto = ""); render(); $("razao").focus();
