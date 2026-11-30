@@ -59,6 +59,7 @@ input:focus,select:focus{outline:none;border-color:var(--lime)}
 .f.bad input,.f.bad select{border-color:var(--err)}
 .msg{font-size:13px;color:var(--err);padding-left:14px}
 .msg:empty{display:none}
+.cephint{font-size:13px;color:var(--sage);padding-left:14px}.cephint:empty{display:none}.cephint.ok{color:var(--lime)}
 .actions{display:flex;flex-wrap:wrap;gap:10px}
 .btn{font:600 16px Manrope,sans-serif;border-radius:999px;min-height:50px;padding:0 26px;cursor:pointer;background:var(--card2);color:var(--lime);border:1.5px solid var(--lime);display:inline-flex;align-items:center;gap:10px}
 .btn svg{width:18px;height:18px}
@@ -124,7 +125,7 @@ input:focus,select:focus{outline:none;border-color:var(--lime)}
         <legend>Endereço da empresa</legend>
         <p class="hint" style="margin:-6px 0 0">Use o endereço cadastrado na Receita Federal (o mesmo do cartão CNPJ).</p>
         <div class="row">
-          <div class="f s2" data-k="cep"><label for="cep">CEP</label><input id="cep" inputmode="numeric" placeholder="00000-000" maxlength="9" autocomplete="postal-code" required><span class="msg"></span></div>
+          <div class="f s2" data-k="cep"><label for="cep">CEP</label><input id="cep" inputmode="numeric" placeholder="00000-000" maxlength="9" autocomplete="postal-code" required><span class="msg"></span><span class="cephint" id="cephint" aria-live="polite"></span></div>
           <div class="f s4" data-k="logradouro"><label for="logradouro">Logradouro</label><input id="logradouro" autocomplete="address-line1" required><span class="msg"></span></div>
           <div class="f s2" data-k="numero"><label for="numero">Número</label><input id="numero" required><span class="msg"></span></div>
           <div class="f s4" data-k="complemento"><label for="complemento">Complemento <span class="opt">(opcional)</span></label><input id="complemento" autocomplete="address-line2"></div>
@@ -189,6 +190,41 @@ function validCNPJ(v){ // aceita o CNPJ numérico e o novo alfanumérico da Rece
 }
 $("cnpj").addEventListener("input", e => { e.target.value = maskCNPJ(e.target.value); });
 $("cep").addEventListener("input", e => { const d = e.target.value.replace(/\D/g,"").slice(0,8); e.target.value = d.length > 5 ? d.slice(0,5)+"-"+d.slice(5) : d; });
+
+/* --- busca de endereço pelo CEP (ViaCEP, com BrasilAPI de reserva) --- */
+let cepAtual = "";
+const ADDR = ["logradouro","bairro","cidade","uf"];
+async function getJSON(url){
+  const ctl = new AbortController(); const t = setTimeout(() => ctl.abort(), 5000);
+  try { const r = await fetch(url, {signal: ctl.signal}); if (!r.ok) throw new Error(r.status); return await r.json(); }
+  finally { clearTimeout(t); }
+}
+async function buscaCEP(cep){
+  try { const j = await getJSON(`https://viacep.com.br/ws/${cep}/json/`);
+    if (j.erro) return {naoExiste: true};
+    return {logradouro: j.logradouro, bairro: j.bairro, cidade: j.localidade, uf: j.uf};
+  } catch(e){}
+  try { const j = await getJSON(`https://brasilapi.com.br/api/cep/v1/${cep}`);
+    return {logradouro: j.street, bairro: j.neighborhood, cidade: j.city, uf: j.state};
+  } catch(e){ return null; }
+}
+$("cep").addEventListener("input", async e => {
+  const cep = e.target.value.replace(/\D/g,""); const hint = $("cephint");
+  if (cep.length !== 8){ hint.textContent = ""; hint.className = "cephint"; cepAtual = ""; return; }
+  if (cep === cepAtual) return;
+  cepAtual = cep; hint.className = "cephint"; hint.textContent = "Buscando endereço…";
+  const r = await buscaCEP(cep);
+  if (cep !== cepAtual) return; // o CEP mudou enquanto buscava
+  if (!r){ hint.textContent = "Não foi possível buscar o CEP agora. Preencha o endereço manualmente."; return; }
+  if (r.naoExiste){ hint.textContent = "CEP não encontrado. Confira o número ou preencha manualmente."; return; }
+  ADDR.forEach(k => { const v = (r[k] || "").trim(); const el = $(k);
+    if (v || el.dataset.auto){ el.value = v; el.dataset.auto = v ? "1" : ""; el.closest(".f").classList.remove("bad"); } });
+  hint.className = "cephint ok";
+  hint.textContent = r.logradouro ? "Endereço encontrado. Confira e informe o número." : "CEP geral da cidade: informe logradouro e bairro.";
+  render();
+  $(r.logradouro ? "numero" : "logradouro").focus();
+});
+ADDR.forEach(k => $(k).addEventListener("input", e => { e.target.dataset.auto = ""; }));
 
 function data(){ const o = {}; FIELDS.forEach(k => o[k] = $(k).value.trim().replace(/\s+/g," ")); return o; }
 function endereco(d){
@@ -308,7 +344,7 @@ $("form").addEventListener("submit", e => {
 });
 $("limpar").addEventListener("click", () => {
   FIELDS.forEach(k => $(k).value = ""); document.querySelectorAll(".f.bad").forEach(f => f.classList.remove("bad"));
-  $("status").textContent = ""; render(); $("razao").focus();
+  $("status").textContent = ""; $("cephint").textContent = ""; cepAtual = ""; ADDR.forEach(k => $(k).dataset.auto = ""); render(); $("razao").focus();
 });
 
 if (window.claude && window.claude.use) window.claude.use("downloads").then(d => { downloads = d; }).catch(() => {});
