@@ -100,6 +100,13 @@ input:focus,select:focus{outline:none;border-color:var(--lime)}
 .tab:hover{color:var(--mint)}
 .tab[aria-selected=true]{color:var(--lime);border-color:var(--lime);background:var(--card2)}
 .tab:focus-visible{outline:2px solid var(--lime);outline-offset:2px}
+.up{display:grid;gap:16px;margin-top:20px;padding-top:20px;border-top:1px solid var(--line);max-width:720px}
+.filebox{display:flex;align-items:center;gap:12px;min-height:50px;padding:5px 18px 5px 5px;border:1.5px dashed var(--line);border-radius:999px;cursor:pointer;color:var(--mint);font-weight:400;font-size:15px}
+.filebox:hover,.filebox:focus-within{border-color:var(--lime)}
+.filebox input{position:absolute;width:1px;height:1px;opacity:0}
+.fb-btn{flex:none;border-radius:999px;background:var(--card2);color:var(--lime);border:1.5px solid var(--lime);padding:8px 16px;font-weight:600;font-size:14px}
+.fb-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.f.bad .filebox{border-color:var(--err)}
 .guide{max-width:1240px;margin:0 auto;padding:0 max(5vw,16px) 72px;display:grid;gap:20px}
 .req{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px}
 .req div{background:var(--card);border:1px solid var(--line);border-radius:24px;padding:18px 22px}
@@ -226,11 +233,24 @@ a.btn{text-decoration:none}
     </div>
   </article>
 
-  <article class="gstep noimg">
+  <article class="gstep noimg" id="envio">
     <div><span class="gnum">5</span>
-      <h2>Baixe o arquivo assinado e envie para a HOD</h2>
-      <p>Na etapa "Baixar arquivo", salve o PDF assinado e envie para o contato da HOD que te passou este link. A HOD assina o mesmo arquivo em seguida e devolve a versão final.</p>
+      <h2>Baixe o arquivo assinado e <em>envie aqui</em></h2>
+      <p>Na etapa "Baixar arquivo" do gov.br, salve o PDF assinado. Depois escolha o seu time, informe o seu nome e e-mail, selecione o arquivo e clique em Enviar.</p>
+      <p>Você recebe um e-mail de confirmação na hora. Quando a HOD assinar, o contrato final, com as duas assinaturas, chega no mesmo e-mail.</p>
       <p class="tip">Não edite o PDF depois de assinado: qualquer alteração invalida a assinatura.</p>
+      <form class="up" id="up" novalidate action="javascript:void(0)">
+        <div class="row">
+          <div class="f s2" data-k="up-time"><label for="up-time">Time</label><select id="up-time"><option value="">—</option></select><span class="msg"></span></div>
+          <div class="f s4" data-k="up-titular"><label for="up-titular">Nome completo do titular</label><input id="up-titular" autocomplete="name"><span class="msg"></span></div>
+          <div class="f" data-k="up-email"><label for="up-email">E-mail para receber o contrato final</label><input id="up-email" type="email" inputmode="email" autocomplete="email" placeholder="voce@exemplo.com"><span class="msg"></span></div>
+          <div class="f" data-k="up-file"><label for="up-file">Contrato assinado (PDF, até 10 MB)</label>
+            <label class="filebox" for="up-file"><input id="up-file" type="file" accept="application/pdf,.pdf"><span class="fb-btn">Escolher arquivo</span><span class="fb-name" id="up-name">Nenhum arquivo escolhido</span></label>
+            <span class="msg"></span></div>
+        </div>
+        <div class="actions"><button class="btn" type="button" id="up-enviar"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V8m0 0-4.5 4.5M12 8l4.5 4.5M5 5h14"/></svg>Enviar contrato assinado</button></div>
+        <p class="status" id="up-status" role="status"></p>
+      </form>
     </div>
   </article>
 </section>
@@ -245,6 +265,8 @@ a.btn{text-decoration:none}
 /* ================= CONFIGURAÇÃO =================
    Um contrato por time. Para liberar um novo time: ativo:true e um bloco
    <script type="application/json" id="c-<time>"> com o texto convertido do .docx. */
+// URL do App da Web do Google Apps Script (termina em /exec). Vazio = envio desativado.
+const ENVIO_URL = "";
 const CONTRATANTE = { razao: "HOME OFFICE DIGITAL LTDA.", cnpj: "40.034.067/0001-61", rep: "Felipe Moreira Marques (Sócio Administrador)" };
 const TIMES = {
   closers:   { nome: "Closers",   rotulo: "Closer",    ativo: true  },
@@ -465,6 +487,7 @@ function showTab(name){
   $("view-gerar").hidden = !g; $("head-gerar").hidden = !g;
   $("view-assinar").hidden = g; $("head-assinar").hidden = g;
   $("tab-gerar").setAttribute("aria-selected", g); $("tab-assinar").setAttribute("aria-selected", !g);
+  if (!g && typeof prefillEnvio === "function") prefillEnvio();
 }
 function go(name){ showTab(name); try { history.replaceState(null, "", "#" + name); } catch(e){ location.hash = name; } window.scrollTo(0, 0); }
 $("tab-gerar").addEventListener("click", () => go("gerar"));
@@ -472,6 +495,53 @@ $("tab-assinar").addEventListener("click", () => go("assinar"));
 document.addEventListener("click", e => { const b = e.target.closest("[data-go]"); if (b){ e.preventDefault(); go(b.dataset.go); } });
 window.addEventListener("hashchange", () => showTab(location.hash.slice(1)));
 showTab(location.hash.slice(1));
+
+
+/* --- envio do contrato assinado para o Drive da HOD (Apps Script) --- */
+$("up-time").insertAdjacentHTML("beforeend", Object.entries(TIMES).filter(([,t]) => t.ativo).map(([k,t]) => `<option value="${k}">${esc(t.nome)}</option>`).join(""));
+$("up").addEventListener("input", e => e.target.closest(".f")?.classList.remove("bad"));
+$("up-file").addEventListener("change", e => { const f = e.target.files[0]; $("up-name").textContent = f ? f.name : "Nenhum arquivo escolhido"; e.target.closest(".f").classList.remove("bad"); });
+function prefillEnvio(){ // reaproveita o que a pessoa já preencheu na aba Gerar contrato
+  const d = data();
+  if (time && !$("up-time").value) $("up-time").value = time;
+  [["up-titular","titular"]].forEach(([u,k]) => { if (!$(u).value && d[k]) $(u).value = d[k]; });
+}
+if (!ENVIO_URL){ $("up-enviar").disabled = true; $("up-status").className = "status err"; $("up-status").textContent = "O envio pelo site ainda não está ativo. Por enquanto, mande o PDF assinado para o seu contato na HOD."; }
+function upMsg(k, m){ const box = document.querySelector(`.f[data-k="${k}"]`); box.classList.toggle("bad", !!m); box.querySelector(".msg").textContent = m || ""; return !m; }
+const toB64 = buf => { const b = new Uint8Array(buf); let s = ""; for (let i = 0; i < b.length; i += 0x8000) s += String.fromCharCode.apply(null, b.subarray(i, i + 0x8000)); return btoa(s); };
+let enviando = false;
+$("up-enviar").addEventListener("click", async () => {
+  if (enviando || !ENVIO_URL) return;
+  const st = $("up-status"), btn = $("up-enviar"); st.className = "status"; st.textContent = "";
+  const v = { time: $("up-time").value, titular: $("up-titular").value.trim().replace(/\s+/g," "), email: $("up-email").value.trim().toLowerCase() };
+  const f = $("up-file").files[0];
+  let ok = upMsg("up-time", v.time ? "" : "Escolha o time");
+  ok = upMsg("up-titular", !v.titular ? "Campo obrigatório" : v.titular.split(" ").length < 2 ? "Informe nome e sobrenome" : "") && ok;
+  ok = upMsg("up-email", !v.email ? "Campo obrigatório" : /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(v.email) ? "" : "E-mail inválido") && ok;
+  let fm = !f ? "Escolha o PDF assinado" : f.size > 10 * 1024 * 1024 ? "O arquivo passa de 10 MB" : "";
+  let buf = null;
+  if (!fm){
+    buf = await f.arrayBuffer();
+    const txt = new TextDecoder("latin1").decode(buf);
+    if (!txt.startsWith("%PDF-")) fm = "O arquivo não é um PDF";
+    else if (txt.indexOf("/ByteRange") === -1) fm = "Este PDF ainda não tem assinatura digital. Assine no gov.br (passos 2 a 4) e envie o arquivo baixado no final.";
+  }
+  ok = upMsg("up-file", fm) && ok;
+  if (!ok){ st.className = "status err"; st.textContent = "Confira os campos destacados."; return; }
+  enviando = true; btn.disabled = true; st.textContent = "Enviando contrato…";
+  try {
+    const r = await fetch(ENVIO_URL, { method: "POST", body: JSON.stringify({ ...v, arquivo: toB64(buf) }) });
+    const j = await r.json();
+    if (!j.ok) throw new Error(j.erro || "erro desconhecido");
+    st.className = "status ok"; st.textContent = `Contrato recebido! Protocolo ${j.protocolo}. Enviamos uma confirmação para ${v.email}. Quando a HOD assinar, o contrato final chega nesse e-mail.`;
+    $("up-file").value = ""; $("up-name").textContent = "Nenhum arquivo escolhido";
+  } catch (err){
+    st.className = "status err";
+    st.textContent = err instanceof TypeError
+      ? "Não foi possível conectar para enviar. Verifique a internet e tente de novo." + (window.self !== window.top ? " Se você abriu esta página dentro do Claude, use o link do site da HOD." : "")
+      : "Não foi possível enviar: " + err.message;
+  } finally { enviando = false; btn.disabled = false; }
+});
 
 let dlPromise = null;
 function getDownloads(){ // resolve o recurso de download do Claude só quando preciso (pode chegar depois do carregamento)
